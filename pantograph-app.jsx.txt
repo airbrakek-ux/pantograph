@@ -1,0 +1,721 @@
+import { useState, useEffect, useRef } from "react";
+
+// ─── CONFIG ───────────────────────────────────────────────────────────────────
+// Replace with your Google Apps Script Web App URL after deployment
+const GAS_URL = "https://script.google.com/macros/s/YOUR_SCRIPT_ID/exec";
+
+// ─── CONSTANTS ────────────────────────────────────────────────────────────────
+const SCH_TYPES = ["IA", "IB", "IC1", "IC2", "TOH", "IOH"];
+const PANTO_TYPES = ["AM12", "AM92", "HighReach"];
+const PANTO_MAKES = ["GSEC", "SIL", "Faiveley", "Minel"];
+
+// ─── COLORS ───────────────────────────────────────────────────────────────────
+const COLORS = {
+  primary: "#0f172a",
+  surface: "#1e293b",
+  card: "#263248",
+  accent1: "#38bdf8",
+  accent2: "#f472b6",
+  accent3: "#34d399",
+  accent4: "#fbbf24",
+  accent5: "#a78bfa",
+  text: "#f1f5f9",
+  muted: "#94a3b8",
+  border: "#334155",
+  danger: "#f87171",
+};
+
+const CHART_COLORS = ["#38bdf8","#f472b6","#34d399","#fbbf24","#a78bfa","#fb923c","#4ade80","#f87171","#818cf8","#2dd4bf"];
+
+// ─── UTILS ────────────────────────────────────────────────────────────────────
+function addYears(dateStr, years) {
+  if (!dateStr) return "";
+  const d = new Date(dateStr);
+  d.setFullYear(d.getFullYear() + years);
+  return d.toISOString().split("T")[0];
+}
+
+function formatDate(dateStr) {
+  if (!dateStr) return "-";
+  const d = new Date(dateStr);
+  return d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+// ─── GOOGLE SHEETS API ────────────────────────────────────────────────────────
+async function appendToSheet(row) {
+  try {
+    const res = await fetch(GAS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "append", row }),
+      mode: "no-cors",
+    });
+    return true;
+  } catch (e) {
+    console.error("Sheet error:", e);
+    return false;
+  }
+}
+
+// ─── MINI COMPONENTS ─────────────────────────────────────────────────────────
+
+function Badge({ color, children }) {
+  return (
+    <span style={{
+      background: color + "22", color, border: `1px solid ${color}55`,
+      borderRadius: 6, padding: "2px 10px", fontSize: 12, fontWeight: 700, letterSpacing: 1
+    }}>{children}</span>
+  );
+}
+
+function Input({ label, value, onChange, type = "text", required }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <label style={{ fontSize: 12, fontWeight: 700, color: COLORS.accent1, letterSpacing: 1, textTransform: "uppercase" }}>
+        {label}{required && <span style={{ color: COLORS.accent2 }}> *</span>}
+      </label>
+      <input
+        type={type}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        required={required}
+        style={{
+          background: COLORS.primary, border: `1.5px solid ${COLORS.border}`,
+          borderRadius: 8, color: COLORS.text, padding: "10px 14px",
+          fontSize: 14, outline: "none", transition: "border 0.2s",
+          fontFamily: "inherit",
+        }}
+        onFocus={e => e.target.style.border = `1.5px solid ${COLORS.accent1}`}
+        onBlur={e => e.target.style.border = `1.5px solid ${COLORS.border}`}
+      />
+    </div>
+  );
+}
+
+function Select({ label, value, onChange, options, required }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <label style={{ fontSize: 12, fontWeight: 700, color: COLORS.accent1, letterSpacing: 1, textTransform: "uppercase" }}>
+        {label}{required && <span style={{ color: COLORS.accent2 }}> *</span>}
+      </label>
+      <select
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        required={required}
+        style={{
+          background: COLORS.primary, border: `1.5px solid ${COLORS.border}`,
+          borderRadius: 8, color: value ? COLORS.text : COLORS.muted,
+          padding: "10px 14px", fontSize: 14, outline: "none", fontFamily: "inherit",
+          cursor: "pointer",
+        }}
+        onFocus={e => e.target.style.border = `1.5px solid ${COLORS.accent1}`}
+        onBlur={e => e.target.style.border = `1.5px solid ${COLORS.border}`}
+      >
+        <option value="">— Select —</option>
+        {options.map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  );
+}
+
+// ─── BAR CHART ───────────────────────────────────────────────────────────────
+function BarChart({ data, onBarClick }) {
+  const max = Math.max(...data.map(d => d.value), 1);
+  return (
+    <div style={{ display: "flex", alignItems: "flex-end", gap: 12, height: 200, padding: "0 8px" }}>
+      {data.map((d, i) => (
+        <div key={d.label} style={{ display: "flex", flexDirection: "column", alignItems: "center", flex: 1, cursor: "pointer" }}
+          onClick={() => onBarClick && onBarClick(d)}>
+          <div style={{
+            fontSize: 13, fontWeight: 800, color: CHART_COLORS[i % CHART_COLORS.length], marginBottom: 4
+          }}>{d.value}</div>
+          <div
+            title={d.label}
+            style={{
+              width: "100%", borderRadius: "6px 6px 0 0",
+              height: `${(d.value / max) * 160 + 4}px`,
+              background: `linear-gradient(180deg, ${CHART_COLORS[i % CHART_COLORS.length]}, ${CHART_COLORS[i % CHART_COLORS.length]}88)`,
+              transition: "height 0.6s cubic-bezier(.4,2,.6,1)",
+              boxShadow: `0 0 16px ${CHART_COLORS[i % CHART_COLORS.length]}55`,
+              minHeight: 4,
+            }}
+          />
+          <div style={{ fontSize: 11, color: COLORS.muted, marginTop: 6, textAlign: "center", maxWidth: 60 }}>{d.label}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── PIE CHART ────────────────────────────────────────────────────────────────
+function PieChart({ data }) {
+  const total = data.reduce((s, d) => s + d.value, 0) || 1;
+  let cumulative = 0;
+  const segments = data.map((d, i) => {
+    const startAngle = (cumulative / total) * 360;
+    cumulative += d.value;
+    const endAngle = (cumulative / total) * 360;
+    return { ...d, startAngle, endAngle, color: CHART_COLORS[i % CHART_COLORS.length] };
+  });
+
+  function polarToCartesian(cx, cy, r, angle) {
+    const rad = ((angle - 90) * Math.PI) / 180;
+    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+  }
+
+  function describeArc(cx, cy, r, startAngle, endAngle) {
+    if (endAngle - startAngle >= 360) endAngle = startAngle + 359.99;
+    const s = polarToCartesian(cx, cy, r, startAngle);
+    const e = polarToCartesian(cx, cy, r, endAngle);
+    const lg = endAngle - startAngle > 180 ? 1 : 0;
+    return `M ${cx} ${cy} L ${s.x} ${s.y} A ${r} ${r} 0 ${lg} 1 ${e.x} ${e.y} Z`;
+  }
+
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 24, flexWrap: "wrap" }}>
+      <svg width={160} height={160}>
+        {segments.map((s, i) => (
+          <path key={i} d={describeArc(80, 80, 70, s.startAngle, s.endAngle)}
+            fill={s.color} stroke={COLORS.surface} strokeWidth={2} opacity={0.9} />
+        ))}
+        <circle cx={80} cy={80} r={30} fill={COLORS.surface} />
+        <text x={80} y={86} textAnchor="middle" fill={COLORS.text} fontSize={18} fontWeight="bold">{total}</text>
+      </svg>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {segments.map((s, i) => (
+          <div key={i} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ width: 12, height: 12, borderRadius: 3, background: s.color, flexShrink: 0 }} />
+            <span style={{ fontSize: 13, color: COLORS.text }}>{s.label}</span>
+            <span style={{ fontSize: 13, color: COLORS.muted, marginLeft: 4 }}>
+              ({((s.value / total) * 100).toFixed(1)}%)
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ─── MODAL ────────────────────────────────────────────────────────────────────
+function Modal({ title, onClose, children }) {
+  return (
+    <div style={{
+      position: "fixed", inset: 0, background: "#00000099", zIndex: 1000,
+      display: "flex", alignItems: "center", justifyContent: "center", padding: 16,
+    }} onClick={onClose}>
+      <div style={{
+        background: COLORS.surface, borderRadius: 16, border: `1.5px solid ${COLORS.border}`,
+        padding: 28, maxWidth: 600, width: "100%", maxHeight: "85vh", overflowY: "auto",
+        boxShadow: `0 24px 80px #000c`,
+      }} onClick={e => e.stopPropagation()}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+          <h3 style={{ margin: 0, color: COLORS.accent1, fontSize: 18 }}>{title}</h3>
+          <button onClick={onClose} style={{ background: "none", border: "none", color: COLORS.muted, fontSize: 22, cursor: "pointer" }}>✕</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ─── PANTO FORM SECTION ───────────────────────────────────────────────────────
+function PantoSection({ prefix, data, onChange, accentColor }) {
+  const handleField = (field) => (val) => {
+    const updated = { ...data, [field]: val };
+    if (field === "mfgDate") updated.dueDate = addYears(val, 18);
+    onChange(updated);
+  };
+
+  return (
+    <div style={{
+      background: COLORS.primary, borderRadius: 12,
+      border: `2px solid ${accentColor}44`, padding: 20, display: "flex", flexDirection: "column", gap: 16,
+    }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <div style={{ width: 4, height: 24, background: accentColor, borderRadius: 4 }} />
+        <h3 style={{ margin: 0, color: accentColor, fontSize: 16, fontWeight: 800, letterSpacing: 1 }}>
+          {prefix} — Pantograph
+        </h3>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+        <Select label="Panto Type" value={data.type} onChange={handleField("type")} options={PANTO_TYPES} required />
+        <Select label="Panto Make" value={data.make} onChange={handleField("make")} options={PANTO_MAKES} required />
+        <Input label="Serial No." value={data.serialNo} onChange={handleField("serialNo")} required />
+        <Input label="Mfg Date" value={data.mfgDate} onChange={handleField("mfgDate")} type="date" required />
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <label style={{ fontSize: 12, fontWeight: 700, color: COLORS.accent3, letterSpacing: 1, textTransform: "uppercase" }}>
+            Due Date <span style={{ color: COLORS.muted }}>(Auto: Mfg+18yr)</span>
+          </label>
+          <div style={{
+            background: "#34d39911", border: `1.5px solid ${COLORS.accent3}44`,
+            borderRadius: 8, color: COLORS.accent3, padding: "10px 14px", fontSize: 14, fontWeight: 600,
+          }}>
+            {data.dueDate ? formatDate(data.dueDate) : "Set Mfg Date →"}
+          </div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <label style={{ fontSize: 12, fontWeight: 700, color: COLORS.accent1, letterSpacing: 1, textTransform: "uppercase" }}>Remarks</label>
+          <input
+            value={data.remarks}
+            onChange={e => handleField("remarks")(e.target.value)}
+            style={{
+              background: COLORS.primary, border: `1.5px solid ${COLORS.border}`,
+              borderRadius: 8, color: COLORS.text, padding: "10px 14px", fontSize: 14,
+              outline: "none", fontFamily: "inherit",
+            }}
+            onFocus={e => e.target.style.border = `1.5px solid ${COLORS.accent1}`}
+            onBlur={e => e.target.style.border = `1.5px solid ${COLORS.border}`}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+export default function App() {
+  const [page, setPage] = useState(0);
+  const [records, setRecords] = useState(() => {
+    try { return JSON.parse(localStorage.getItem("pantoRecords") || "[]"); } catch { return []; }
+  });
+  const [toast, setToast] = useState(null);
+  const [barModal, setBarModal] = useState(null);
+  const [searchQ, setSearchQ] = useState("");
+  const [filterSch, setFilterSch] = useState("");
+  const [filterType, setFilterType] = useState("");
+
+  // Form state
+  const emptyPanto = { type: "", make: "", serialNo: "", mfgDate: "", dueDate: "", remarks: "" };
+  const [form, setForm] = useState({
+    locoNo: "", schType: "",
+    panto1: { ...emptyPanto },
+    panto2: { ...emptyPanto },
+  });
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    localStorage.setItem("pantoRecords", JSON.stringify(records));
+  }, [records]);
+
+  function showToast(msg, color = COLORS.accent3) {
+    setToast({ msg, color });
+    setTimeout(() => setToast(null), 3000);
+  }
+
+  async function handleSubmit() {
+    if (!form.locoNo || !form.schType || !form.panto1.type) {
+      showToast("Fill required fields!", COLORS.danger);
+      return;
+    }
+    setSubmitting(true);
+    const record = { ...form, id: Date.now(), date: new Date().toISOString() };
+    setRecords(prev => [record, ...prev]);
+
+    // Build flat row for Google Sheet
+    const row = [
+      record.id, record.date, record.locoNo, record.schType,
+      record.panto1.type, record.panto1.make, record.panto1.serialNo,
+      record.panto1.mfgDate, record.panto1.dueDate, record.panto1.remarks,
+      record.panto2.type, record.panto2.make, record.panto2.serialNo,
+      record.panto2.mfgDate, record.panto2.dueDate, record.panto2.remarks,
+    ];
+    await appendToSheet(row);
+
+    setForm({ locoNo: "", schType: "", panto1: { ...emptyPanto }, panto2: { ...emptyPanto } });
+    setSubmitting(false);
+    showToast("Record saved & sent to Google Sheets! ✅");
+    setPage(0);
+  }
+
+  // ─── ANALYTICS ─────────────────────────────────────────────────────────────
+  function getAnalytics() {
+    const schCount = {};
+    const typeCount = {};
+    const makeCount = {};
+    records.forEach(r => {
+      schCount[r.schType] = (schCount[r.schType] || 0) + 1;
+      [r.panto1, r.panto2].forEach(p => {
+        if (p.type) typeCount[p.type] = (typeCount[p.type] || 0) + 1;
+        if (p.make) makeCount[p.make] = (makeCount[p.make] || 0) + 1;
+      });
+    });
+    return { schCount, typeCount, makeCount };
+  }
+
+  const analytics = getAnalytics();
+
+  // ─── SEARCH ────────────────────────────────────────────────────────────────
+  const filtered = records.filter(r => {
+    const q = searchQ.toLowerCase();
+    const matchQ = !q || r.locoNo?.toLowerCase().includes(q) ||
+      r.panto1.serialNo?.toLowerCase().includes(q) ||
+      r.panto2.serialNo?.toLowerCase().includes(q) ||
+      r.panto1.type?.toLowerCase().includes(q) ||
+      r.panto2.type?.toLowerCase().includes(q);
+    const matchSch = !filterSch || r.schType === filterSch;
+    const matchType = !filterType || r.panto1.type === filterType || r.panto2.type === filterType;
+    return matchQ && matchSch && matchType;
+  });
+
+  // ─── STYLES ────────────────────────────────────────────────────────────────
+  const pageStyle = {
+    minHeight: "100vh", background: COLORS.primary, fontFamily: "'Exo 2', 'Rajdhani', sans-serif",
+    color: COLORS.text,
+  };
+
+  const cardStyle = {
+    background: COLORS.surface, borderRadius: 16, border: `1.5px solid ${COLORS.border}`,
+    padding: 24, boxShadow: "0 4px 24px #0006",
+  };
+
+  // ─── NAV ───────────────────────────────────────────────────────────────────
+  const navItems = [
+    { label: "Analytics", icon: "📊" },
+    { label: "Entry", icon: "✍️" },
+    { label: "Search", icon: "🔍" },
+  ];
+
+  return (
+    <div style={pageStyle}>
+      {/* Google Fonts */}
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@400;600;700;800;900&display=swap');
+        * { box-sizing: border-box; }
+        ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+        input[type=date]::-webkit-calendar-picker-indicator { filter: invert(0.6); }
+        select option { background: #1e293b; }
+      `}</style>
+
+      {/* Header */}
+      <div style={{
+        background: `linear-gradient(135deg, #0f172a 0%, #1e3a5f 50%, #0f172a 100%)`,
+        borderBottom: `2px solid ${COLORS.accent1}33`,
+        padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between",
+        position: "sticky", top: 0, zIndex: 100, boxShadow: `0 4px 32px #000a`,
+      }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+          <div style={{
+            width: 44, height: 44, borderRadius: 12,
+            background: `linear-gradient(135deg, ${COLORS.accent1}, ${COLORS.accent5})`,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            fontSize: 22, boxShadow: `0 0 20px ${COLORS.accent1}55`,
+          }}>⚡</div>
+          <div>
+            <div style={{ fontSize: 18, fontWeight: 900, letterSpacing: 2, color: COLORS.text }}>PANTOGRAPH MMS</div>
+            <div style={{ fontSize: 11, color: COLORS.accent1, letterSpacing: 3, textTransform: "uppercase" }}>Maintenance Management System</div>
+          </div>
+        </div>
+        <Badge color={COLORS.accent3}>{records.length} Records</Badge>
+      </div>
+
+      {/* Page Content */}
+      <div style={{ maxWidth: 900, margin: "0 auto", padding: "0 16px 100px" }}>
+
+        {/* ─── PAGE 0: ANALYTICS ─── */}
+        {page === 0 && (
+          <div style={{ paddingTop: 28, display: "flex", flexDirection: "column", gap: 24 }}>
+            {/* KPI Row */}
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 14 }}>
+              {[
+                { label: "Total Locos", value: records.length, color: COLORS.accent1, icon: "🚂" },
+                { label: "Panto Types", value: Object.keys(analytics.typeCount).length, color: COLORS.accent2, icon: "⚡" },
+                { label: "Makes Tracked", value: Object.keys(analytics.makeCount).length, color: COLORS.accent3, icon: "🏭" },
+              ].map(k => (
+                <div key={k.label} style={{
+                  ...cardStyle, textAlign: "center",
+                  background: `linear-gradient(135deg, ${COLORS.surface}, ${k.color}11)`,
+                  border: `1.5px solid ${k.color}44`,
+                }}>
+                  <div style={{ fontSize: 28 }}>{k.icon}</div>
+                  <div style={{ fontSize: 32, fontWeight: 900, color: k.color }}>{k.value}</div>
+                  <div style={{ fontSize: 12, color: COLORS.muted, letterSpacing: 1 }}>{k.label}</div>
+                </div>
+              ))}
+            </div>
+
+            {/* Bar Chart - Schedule Type */}
+            <div style={cardStyle}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
+                <span style={{ fontSize: 20 }}>📊</span>
+                <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text, letterSpacing: 1 }}>
+                  Schedule Type Distribution
+                </h2>
+                <span style={{ fontSize: 12, color: COLORS.muted, marginLeft: "auto" }}>Click bar for details</span>
+              </div>
+              {Object.keys(analytics.schCount).length === 0 ? (
+                <div style={{ textAlign: "center", color: COLORS.muted, padding: 40 }}>No data yet. Add records from Entry tab.</div>
+              ) : (
+                <BarChart
+                  data={Object.entries(analytics.schCount).map(([label, value]) => ({ label, value }))}
+                  onBarClick={(d) => {
+                    const items = records.filter(r => r.schType === d.label);
+                    setBarModal({ title: `Schedule: ${d.label} — ${d.value} Locos`, items });
+                  }}
+                />
+              )}
+            </div>
+
+            {/* Two pie charts */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 }}>
+              <div style={cardStyle}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+                  <span>🥧</span>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: COLORS.text }}>Panto Type Split</h3>
+                </div>
+                {Object.keys(analytics.typeCount).length === 0
+                  ? <div style={{ color: COLORS.muted, fontSize: 13 }}>No data yet.</div>
+                  : <PieChart data={Object.entries(analytics.typeCount).map(([label, value]) => ({ label, value }))} />}
+              </div>
+              <div style={cardStyle}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+                  <span>🥧</span>
+                  <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: COLORS.text }}>Make Distribution</h3>
+                </div>
+                {Object.keys(analytics.makeCount).length === 0
+                  ? <div style={{ color: COLORS.muted, fontSize: 13 }}>No data yet.</div>
+                  : <PieChart data={Object.entries(analytics.makeCount).map(([label, value]) => ({ label, value }))} />}
+              </div>
+            </div>
+
+            {/* Bar Chart - Panto Type */}
+            {Object.keys(analytics.typeCount).length > 0 && (
+              <div style={cardStyle}>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 20 }}>
+                  <span style={{ fontSize: 20 }}>⚡</span>
+                  <h2 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text, letterSpacing: 1 }}>
+                    Pantograph Type Quantity
+                  </h2>
+                  <span style={{ fontSize: 12, color: COLORS.muted, marginLeft: "auto" }}>Click bar for details</span>
+                </div>
+                <BarChart
+                  data={Object.entries(analytics.typeCount).map(([label, value]) => ({ label, value }))}
+                  onBarClick={(d) => {
+                    const items = records.filter(r => r.panto1.type === d.label || r.panto2.type === d.label);
+                    setBarModal({ title: `Panto Type: ${d.label} — ${d.value} Units`, items });
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ─── PAGE 1: DATA ENTRY ─── */}
+        {page === 1 && (
+          <div style={{ paddingTop: 28, display: "flex", flexDirection: "column", gap: 20 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{
+                width: 48, height: 48, borderRadius: 14,
+                background: `linear-gradient(135deg, ${COLORS.accent2}, ${COLORS.accent5})`,
+                display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24,
+                boxShadow: `0 0 20px ${COLORS.accent2}55`,
+              }}>✍️</div>
+              <div>
+                <h1 style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: 1 }}>New Maintenance Entry</h1>
+                <p style={{ margin: 0, color: COLORS.muted, fontSize: 13 }}>Record pantograph maintenance data</p>
+              </div>
+            </div>
+
+            {/* Loco Details */}
+            <div style={{ ...cardStyle, border: `2px solid ${COLORS.accent1}33` }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 18 }}>
+                <div style={{ width: 4, height: 24, background: COLORS.accent1, borderRadius: 4 }} />
+                <h3 style={{ margin: 0, color: COLORS.accent1, fontSize: 15, fontWeight: 800, letterSpacing: 1 }}>LOCOMOTIVE DETAILS</h3>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+                <Input label="Loco Number" value={form.locoNo} onChange={v => setForm(f => ({ ...f, locoNo: v }))} required />
+                <Select label="Type of Schedule" value={form.schType} onChange={v => setForm(f => ({ ...f, schType: v }))} options={SCH_TYPES} required />
+              </div>
+            </div>
+
+            {/* Panto 1 */}
+            <PantoSection
+              prefix="PANTO 1"
+              data={form.panto1}
+              onChange={p => setForm(f => ({ ...f, panto1: p }))}
+              accentColor={COLORS.accent2}
+            />
+
+            {/* Panto 2 */}
+            <PantoSection
+              prefix="PANTO 2"
+              data={form.panto2}
+              onChange={p => setForm(f => ({ ...f, panto2: p }))}
+              accentColor={COLORS.accent4}
+            />
+
+            {/* Submit */}
+            <button
+              onClick={handleSubmit}
+              disabled={submitting}
+              style={{
+                background: submitting
+                  ? COLORS.border
+                  : `linear-gradient(135deg, ${COLORS.accent1}, ${COLORS.accent5})`,
+                border: "none", borderRadius: 14, color: COLORS.primary,
+                padding: "16px 32px", fontSize: 16, fontWeight: 900, cursor: submitting ? "not-allowed" : "pointer",
+                letterSpacing: 2, textTransform: "uppercase",
+                boxShadow: submitting ? "none" : `0 8px 32px ${COLORS.accent1}55`,
+                transition: "all 0.3s",
+              }}
+            >
+              {submitting ? "⏳ Saving..." : "💾 Save & Send to Google Sheets"}
+            </button>
+          </div>
+        )}
+
+        {/* ─── PAGE 2: SEARCH ─── */}
+        {page === 2 && (
+          <div style={{ paddingTop: 28, display: "flex", flexDirection: "column", gap: 20 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{
+                width: 48, height: 48, borderRadius: 14,
+                background: `linear-gradient(135deg, ${COLORS.accent3}, ${COLORS.accent1})`,
+                display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24,
+                boxShadow: `0 0 20px ${COLORS.accent3}55`,
+              }}>🔍</div>
+              <div>
+                <h1 style={{ margin: 0, fontSize: 22, fontWeight: 900, letterSpacing: 1 }}>Search & Filter</h1>
+                <p style={{ margin: 0, color: COLORS.muted, fontSize: 13 }}>{filtered.length} of {records.length} records</p>
+              </div>
+            </div>
+
+            {/* Filters */}
+            <div style={{ ...cardStyle, display: "flex", flexDirection: "column", gap: 14 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <label style={{ fontSize: 12, fontWeight: 700, color: COLORS.accent3, letterSpacing: 1, textTransform: "uppercase" }}>Search</label>
+                <input
+                  placeholder="Loco No, Serial No, Panto Type..."
+                  value={searchQ}
+                  onChange={e => setSearchQ(e.target.value)}
+                  style={{
+                    background: COLORS.primary, border: `1.5px solid ${COLORS.accent3}66`,
+                    borderRadius: 8, color: COLORS.text, padding: "12px 16px", fontSize: 14,
+                    outline: "none", fontFamily: "inherit",
+                  }}
+                />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+                <Select label="Filter by Schedule" value={filterSch} onChange={setFilterSch} options={SCH_TYPES} />
+                <Select label="Filter by Panto Type" value={filterType} onChange={setFilterType} options={PANTO_TYPES} />
+              </div>
+              {(searchQ || filterSch || filterType) && (
+                <button onClick={() => { setSearchQ(""); setFilterSch(""); setFilterType(""); }}
+                  style={{ background: COLORS.danger + "22", border: `1px solid ${COLORS.danger}55`, borderRadius: 8, color: COLORS.danger, padding: "8px 16px", fontSize: 13, cursor: "pointer", fontFamily: "inherit", fontWeight: 700 }}>
+                  Clear Filters ✕
+                </button>
+              )}
+            </div>
+
+            {/* Results */}
+            {filtered.length === 0 ? (
+              <div style={{ ...cardStyle, textAlign: "center", padding: 48 }}>
+                <div style={{ fontSize: 40 }}>🔍</div>
+                <div style={{ color: COLORS.muted, marginTop: 12 }}>No matching records found.</div>
+              </div>
+            ) : (
+              filtered.map(r => (
+                <div key={r.id} style={{
+                  ...cardStyle,
+                  border: `1.5px solid ${COLORS.accent3}33`,
+                  background: `linear-gradient(135deg, ${COLORS.surface}, ${COLORS.accent3}08)`,
+                }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginBottom: 14 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                      <span style={{ fontSize: 22 }}>🚂</span>
+                      <div>
+                        <div style={{ fontSize: 20, fontWeight: 900, color: COLORS.text, letterSpacing: 1 }}>{r.locoNo}</div>
+                        <div style={{ fontSize: 12, color: COLORS.muted }}>{new Date(r.date).toLocaleDateString("en-IN")}</div>
+                      </div>
+                    </div>
+                    <Badge color={COLORS.accent4}>{r.schType}</Badge>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
+                    {[{ label: "PANTO 1", p: r.panto1, color: COLORS.accent2 }, { label: "PANTO 2", p: r.panto2, color: COLORS.accent4 }].map(({ label, p, color }) => (
+                      p.type && (
+                        <div key={label} style={{
+                          background: COLORS.primary, borderRadius: 10, border: `1px solid ${color}33`, padding: 14,
+                        }}>
+                          <div style={{ fontSize: 12, fontWeight: 800, color, letterSpacing: 1, marginBottom: 10 }}>{label}</div>
+                          {[
+                            ["Type", p.type], ["Make", p.make], ["S/N", p.serialNo],
+                            ["Mfg", formatDate(p.mfgDate)], ["Due", formatDate(p.dueDate)],
+                            p.remarks && ["Remarks", p.remarks],
+                          ].filter(Boolean).map(([k, v]) => (
+                            <div key={k} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+                              <span style={{ color: COLORS.muted }}>{k}:</span>
+                              <span style={{ color: COLORS.text, fontWeight: 600, textAlign: "right", maxWidth: "60%" }}>{v}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )
+                    ))}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Nav */}
+      <div style={{
+        position: "fixed", bottom: 0, left: 0, right: 0,
+        background: `${COLORS.surface}f8`, borderTop: `2px solid ${COLORS.border}`,
+        display: "flex", backdropFilter: "blur(16px)",
+      }}>
+        {navItems.map((n, i) => (
+          <button key={i} onClick={() => setPage(i)} style={{
+            flex: 1, background: "none", border: "none", color: page === i ? COLORS.accent1 : COLORS.muted,
+            padding: "14px 8px", cursor: "pointer", fontFamily: "inherit", fontWeight: 700,
+            fontSize: 12, letterSpacing: 1, textTransform: "uppercase",
+            borderTop: `3px solid ${page === i ? COLORS.accent1 : "transparent"}`,
+            transition: "all 0.2s",
+          }}>
+            <div style={{ fontSize: 20, marginBottom: 2 }}>{n.icon}</div>
+            {n.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Bar Modal */}
+      {barModal && (
+        <Modal title={barModal.title} onClose={() => setBarModal(null)}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            {barModal.items.map(r => (
+              <div key={r.id} style={{
+                background: COLORS.primary, borderRadius: 10, border: `1px solid ${COLORS.border}`, padding: 14,
+              }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
+                  <span style={{ fontWeight: 800, color: COLORS.text, fontSize: 16 }}>🚂 {r.locoNo}</span>
+                  <Badge color={COLORS.accent4}>{r.schType}</Badge>
+                </div>
+                <div style={{ fontSize: 13, color: COLORS.muted }}>
+                  {r.panto1.type && <span>P1: {r.panto1.type} ({r.panto1.make})</span>}
+                  {r.panto2.type && <span style={{ marginLeft: 12 }}>P2: {r.panto2.type} ({r.panto2.make})</span>}
+                </div>
+                <div style={{ fontSize: 12, color: COLORS.muted, marginTop: 4 }}>
+                  Entered: {new Date(r.date).toLocaleDateString("en-IN")}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+
+      {/* Toast */}
+      {toast && (
+        <div style={{
+          position: "fixed", bottom: 90, left: "50%", transform: "translateX(-50%)",
+          background: toast.color, color: COLORS.primary,
+          padding: "12px 24px", borderRadius: 12, fontWeight: 800, fontSize: 14,
+          boxShadow: `0 8px 32px ${toast.color}66`, zIndex: 2000, letterSpacing: 0.5,
+          animation: "slideUp 0.3s ease",
+        }}>
+          {toast.msg}
+        </div>
+      )}
+      <style>{`@keyframes slideUp { from { opacity:0; transform: translateX(-50%) translateY(20px); } to { opacity:1; transform: translateX(-50%) translateY(0); } }`}</style>
+    </div>
+  );
+}
