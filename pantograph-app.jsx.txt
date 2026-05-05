@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 
 // ─── CONFIG ───────────────────────────────────────────────────────────────────
 // Replace with your Google Apps Script Web App URL after deployment
-const GAS_URL = "https://script.google.com/macros/s/YOUR_SCRIPT_ID/exec";
+const GAS_URL = "https://script.google.com/macros/s/AKfycbyFwuQD51V26f2WT62fN-4YD59gQMXRPAIjNfGwTSCGYdNwzb91eghcpu8N-fNlLPB6/exec";
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
 const SCH_TYPES = ["IA", "IB", "IC1", "IC2", "TOH", "IOH"];
